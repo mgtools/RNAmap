@@ -36,22 +36,16 @@ class Maps:
         self.z, self.rows = z, rows.reset_index(drop=True)
         assert (np.asarray(z["id"]) == self.rows.id.to_numpy()).all(), "the .npz and the table disagree"
         assert tuple(z["channels"]) == CHANNELS, f"unexpected channels {tuple(z['channels'])}"
+        self.lengths = np.asarray(z["length"], np.int64)  # converted once: the inputs read it for every RNA
 
     @classmethod
     def load(cls, path) -> "Maps":
         """`path`.npz with `path`.tsv (written by `rnamap featurize`); `path` may end in .npz."""
-        path = Path(path)
-        stem = path.with_suffix("") if path.suffix == ".npz" else path
-        z = _read_npz(stem.with_suffix(".npz"))
-        rows = pd.read_csv(stem.with_suffix(".tsv"), sep="\t", dtype={"id": str}, keep_default_na=False)
-        return cls(z, rows)
+        npz, tsv = _files(path)
+        return cls(_read_npz(npz), pd.read_csv(tsv, sep="\t", dtype={"id": str}, keep_default_na=False))
 
     def __len__(self) -> int:
         return len(self.rows)
-
-    @property
-    def lengths(self) -> np.ndarray:
-        return np.asarray(self.z["length"], np.int64)
 
     def sequence(self, k: int) -> str:
         return self.rows.sequence[k].upper().replace("T", "U")
@@ -75,10 +69,10 @@ class Maps:
 
     def save(self, path) -> None:
         """Write `path`.npz and `path`.tsv."""
-        stem = Path(path).with_suffix("") if Path(path).suffix == ".npz" else Path(path)
-        stem.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(stem.with_suffix(".npz"), **self.z)
-        self.rows.to_csv(stem.with_suffix(".tsv"), sep="\t", index=False)
+        npz, tsv = _files(path)
+        npz.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(npz, **self.z)
+        self.rows.to_csv(tsv, sep="\t", index=False)
 
 
 class Split(Maps):
@@ -122,6 +116,13 @@ def from_dense(ids: list[str], seqs: list[str], maps: list[np.ndarray], floors=(
         "p": np.concatenate(pp) if pp else np.zeros((0, len(CHANNELS)), np.float16),
     }
     return Maps(z, pd.DataFrame({"id": ids, "length": z["length"], "sequence": seqs}))
+
+
+def _files(path) -> tuple[Path, Path]:
+    """The .npz and .tsv of prefix `path` (which may end in .npz). The extension is appended, never substituted, so a
+    prefix with a dot in its name (`hh.variants`) keeps it."""
+    s = str(path).removesuffix(".npz")
+    return Path(s + ".npz"), Path(s + ".tsv")
 
 
 def _read_npz(path: Path) -> dict:

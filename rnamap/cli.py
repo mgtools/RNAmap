@@ -15,14 +15,13 @@
 
 import argparse
 import json
-import math
 import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-TASKS = ("ncrna_classification", "secondary_structure", "variant_fitness", "retron_msdna")
+from .download import TASKS  # standard library only: the heavy modules are imported by the command that needs them
 
 
 def write_table(table: pd.DataFrame, out: str | None) -> None:
@@ -80,6 +79,7 @@ def cmd_fold(a) -> None:
     m = Maps.load(a.maps)
     table, probs = fold(m, a.checkpoint or "secondary_structure", a.device, a.threshold)
     if a.bpp:
+        Path(a.bpp).parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(a.bpp, **{str(i): P.astype(np.float16) for i, P in zip(m.rows.id, probs, strict=True)})
         print(f"wrote pair probabilities to {a.bpp}", file=sys.stderr)
     write_table(table, a.out)
@@ -99,12 +99,14 @@ def cmd_zeroshot(a) -> None:
     from .zeroshot import coupling_score
 
     wt_maps = Maps.load(a.wild_type)
-    k = 0 if a.wt_id is None else wt_maps.rows.id.tolist().index(a.wt_id)
+    ids = wt_maps.rows.id.tolist()
+    if a.wt_id is not None and a.wt_id not in ids:
+        raise SystemExit(f"--wt-id {a.wt_id}: not an RNA of {a.wild_type} ({', '.join(ids[:5])}, ...)")
+    k = 0 if a.wt_id is None else ids.index(a.wt_id)
     wt = wt_maps.sequence(k)
     R = wt_maps.image(k).mean(0)  # the mean of the five channels
     t = read_variants(a.mutants, wt)
-    lam = math.inf if a.lam == "inf" else float(a.lam)
-    t["score"] = coupling_score(wt, t.sequence.tolist(), R, lam)
+    t["score"] = coupling_score(wt, t.sequence.tolist(), R, a.lam)
     write_table(t.drop(columns=["sequence"]), a.out)
 
 
@@ -134,7 +136,7 @@ def cmd_evaluate(a) -> None:
         if a.checkpoint:
             per, summary = evaluate.supervised_fitness(a.data, a.checkpoint, a.fold, a.device)
         else:
-            per, summary = evaluate.zeroshot_fitness(a.data, evaluate.lam_value(a.lam))
+            per, summary = evaluate.zeroshot_fitness(a.data, a.lam)
         if a.out:
             write_table(per, a.out)
         print(summary.to_string(index=False, float_format="{:.4f}".format))
@@ -155,11 +157,12 @@ def main(argv=None) -> None:
         p.set_defaults(fn=fn)
         return p
 
-    def model_args(p, checkpoint_required=False, batch=16):
+    def model_args(p, checkpoint_required=False, batch=None):
         p.add_argument("--checkpoint", required=checkpoint_required,
                        help="a checkpoint file" + ("" if checkpoint_required else " (default: the released one)"))  # fmt: skip
         p.add_argument("--device", help="cuda or cpu (default: cuda if available)")
-        p.add_argument("--batch-size", type=int, default=batch)
+        if batch:  # not for `fold`, which runs one RNA at a time at its own L x L
+            p.add_argument("--batch-size", type=int, default=batch)
         p.add_argument("--out", help="output TSV (default: stdout)")
 
     p = add("download", cmd_download, "download, check and unzip the benchmarks from Zenodo")
@@ -185,12 +188,12 @@ def main(argv=None) -> None:
 
     p = add("classify", cmd_classify, "Task 1: predict the ncRNA class")
     p.add_argument("maps", help="prefix of featurize's output")
-    model_args(p)
+    model_args(p, batch=16)
     p.add_argument("--probabilities", action="store_true", help="also write every class's probability")
 
     p = add("fold", cmd_fold, "Task 2: predict the secondary structure")
     p.add_argument("maps")
-    model_args(p, batch=1)
+    model_args(p)
     p.add_argument("--threshold", type=float, help="decoding threshold (default: the checkpoint's, 0.2)")
     p.add_argument("--bpp", help="also write each RNA's (L, L) pair probabilities to this .npz")
 
@@ -204,7 +207,10 @@ def main(argv=None) -> None:
     p.add_argument("mutants", help="TSV with a 'mutant' (e.g. C10A,U56C) or a 'sequence' column; optional 'id'")
     p.add_argument("--wt-id", help="which RNA of the wild-type files (default: the first)")
     p.add_argument(
-        "--lam", default="1", help="weight of a broken pair against a substitution (paper: 1; 'inf': map only)"
+        "--lam",
+        type=float,
+        default=1.0,
+        help="weight of a broken pair against a substitution (paper: 1; inf: map only)",
     )
     p.add_argument("--out", help="output TSV (default: stdout)")
 
@@ -223,7 +229,7 @@ def main(argv=None) -> None:
     p.add_argument("--checkpoint", help="Tasks 1-2: default the released one; Task 3: a supervised one (else "
                    "zero-shot); Task 4: required")  # fmt: skip
     p.add_argument("--fold", type=int, default=0, help="Task 3 supervised: the cross-validation fold it was trained on")
-    p.add_argument("--lam", default="1", help="Task 3 zero-shot: lambda of the coupling score")
+    p.add_argument("--lam", type=float, default=1.0, help="Task 3 zero-shot: lambda of the coupling score (or inf)")
     p.add_argument("--device")
     p.add_argument("--out", help="Task 3: per-assay table")
 

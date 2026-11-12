@@ -27,6 +27,8 @@ def parse_mutant(m: str) -> list[tuple[str, int, str]]:
     out = []
     for s in m.replace(" ", "").upper().replace("T", "U").split(","):
         if s:
+            if not s[1:-1].isdigit():
+                raise ValueError(f"{m}: '{s}' is not a mutation like C10A")
             out.append((s[0], int(s[1:-1]) - 1, s[-1]))
     return out
 
@@ -35,6 +37,8 @@ def apply_mutant(wt: str, m: str) -> str:
     """The variant sequence of mutant string `m` on wild type `wt`; checks every named wild-type base."""
     s = list(wt.upper().replace("T", "U"))
     for a, k, b in parse_mutant(m):
+        if not 0 <= k < len(s):  # position 0 would otherwise wrap round to the last base
+            raise ValueError(f"{m}: position {k + 1} is outside the wild type (1 to {len(s)})")
         if s[k] != a:
             raise ValueError(f"{m}: position {k + 1} of the wild type is {s[k]}, not {a}")
         if b not in BASES:

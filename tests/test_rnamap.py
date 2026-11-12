@@ -1,5 +1,6 @@
 """CPU tests that need neither the benchmarks, the checkpoints, nor the folding tools."""
 
+import io
 import math
 
 import numpy as np
@@ -7,9 +8,9 @@ import pandas as pd
 import pytest
 import torch
 
-from rnamap import cli
+from rnamap import checkpoints, cli
 from rnamap.inputs import canvas_codes, canvas_maps, fitness_canvas
-from rnamap.maps import Maps, codes, dotbracket_to_pairs, from_dense, pairs_to_dotbracket
+from rnamap.maps import CHANNELS, Maps, codes, dotbracket_to_pairs, from_dense, pairs_to_dotbracket
 from rnamap.models import Classifier, FitnessRegressor, PairNet, Regressor
 from rnamap.structure import accuracy, confusion, nested_pairs
 from rnamap.zeroshot import apply_mutant, coupling_score, median_map, n_mutations, pairs_broken
@@ -33,6 +34,9 @@ def test_maps_roundtrip(tmp_path):
     back = Maps.load(tmp_path / "h")
     assert np.allclose(back.image(0), np.where(x >= 0.002, x, 0), atol=1e-3)
     assert back.sequence(0) == seq
+    m.save(tmp_path / "h.variants")  # a dot in the prefix is part of the name, not an extension to replace
+    assert (tmp_path / "h.variants.npz").exists() and (tmp_path / "h.variants.tsv").exists()
+    assert len(Maps.load(tmp_path / "h.variants.npz")) == 1
 
 
 def test_dotbracket_roundtrip():
@@ -57,19 +61,13 @@ def test_shrink_keeps_largest():
     i, j = np.array([0, 1]), np.array([600, 601])  # both land on pixel (0, 300)
     p = np.zeros((2, 5), np.float32)
     p[:, 0] = [0.2, 0.7]
-    z = {"id": np.array(["x"]), "length": np.array([L], np.int32), "channels": np.array(cli_channels()),
+    z = {"id": np.array(["x"]), "length": np.array([L], np.int32), "channels": np.array(CHANNELS),
          "offsets": np.array([0, 2]), "i": i.astype(np.uint16), "j": j.astype(np.uint16), "p": p.astype(np.float16)}  # fmt: skip
     m = Maps(z, pd.DataFrame({"id": ["x"], "sequence": ["A" * L]}))
     x = canvas_maps(m, 0, 512)
     assert x.shape == (5, 512, 512) and np.isclose(x[0, 0, 300], 0.7, atol=1e-3) and x[0, 300, 0] == x[0, 0, 300]
     assert (canvas_codes("ACGU" * 256, 512)[:4] == [1, 3, 1, 3]).all()  # the first nucleotide of each pixel
     assert fitness_canvas(74) == 96
-
-
-def cli_channels():
-    from rnamap.maps import CHANNELS
-
-    return CHANNELS
 
 
 def test_coupling_score():
@@ -84,6 +82,9 @@ def test_coupling_score():
     assert np.allclose(coupling_score(wt, variants, R, math.inf), [0, 0, -0.9, 0])
     with pytest.raises(ValueError):
         apply_mutant(wt, "A1G")  # position 1 is G
+    for bad in ("C0A", "C12A", "CA", "C1.5A"):  # position 0 must not wrap round to the last base (a C)
+        with pytest.raises(ValueError):
+            apply_mutant(wt, bad)
     assert np.allclose(median_map(np.arange(4.0)[:, None]), [1.5])
 
 
@@ -109,5 +110,19 @@ def test_cli_zeroshot_and_variants(tmp_path, capsys):
     cli.main(["zeroshot", str(tmp_path / "wt"), str(tmp_path / "m.tsv"), "--out", str(tmp_path / "s.tsv")])
     s = pd.read_csv(tmp_path / "s.tsv", sep="\t")
     assert np.allclose(s.score, [-2, -1.9], atol=1e-3)
+    cli.main(["zeroshot", str(tmp_path / "wt"), str(tmp_path / "m.tsv"), "--lam", "inf"])  # the map term alone
+    assert np.allclose(pd.read_csv(io.StringIO(capsys.readouterr().out), sep="\t").score, [0, -0.9], atol=1e-3)
+    with pytest.raises(SystemExit, match="--wt-id"):
+        cli.main(["zeroshot", str(tmp_path / "wt"), str(tmp_path / "m.tsv"), "--wt-id", "missing"])
     cli.main(["variants", str(tmp_path / "wt.fa"), str(tmp_path / "m.tsv"), "--out", str(tmp_path / "v.fa")])
     assert (tmp_path / "v.fa").read_text().splitlines()[1] == "AGGGAAACCCU"
+
+
+def test_checkpoint_roundtrip_and_missing_file(tmp_path):
+    net = PairNet(width=8, depth=1)
+    torch.save({"model": "PairNet", "kwargs": {"width": 8, "depth": 1}, "state_dict": net.state_dict(),
+                "threshold": 0.2}, tmp_path / "ck.pt")  # fmt: skip
+    loaded, meta = checkpoints.load(tmp_path / "ck.pt")
+    assert not loaded.training and meta["threshold"] == 0.2 and "state_dict" not in meta
+    with pytest.raises(FileNotFoundError, match="no such checkpoint file"):
+        checkpoints.load(tmp_path / "missing.pt")  # not a KeyError from the table of released names

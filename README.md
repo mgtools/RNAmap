@@ -21,7 +21,7 @@ downloads the benchmarks, and examples you can run on your own RNAs. The trainin
 With Conda installed, clone the repository and install everything with one command from its root:
 
 ```bash
-git clone https://github.com/artcmd/RNAmap.git && cd RNAmap
+git clone https://github.com/mgtools/RNAmap.git && cd RNAmap
 conda env create -f environment.yml && conda activate rnamap
 ```
 
@@ -127,7 +127,7 @@ from rnamap import predict
 
 m = Maps.load("work/ncrna")  # or Split("data", "secondary_structure", "test_new")
 table, probs, class_names = predict.classify(m)
-structures, bpp = predict.fold(m)  # dot-brackets, (L, L) probabilities
+structures, bpp = predict.fold(m)  # table with a dot-bracket `structure` column, (L, L) probabilities
 ```
 
 ## Reproduce the paper's test numbers

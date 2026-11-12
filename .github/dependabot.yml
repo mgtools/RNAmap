@@ -14,9 +14,6 @@ updates:
     directory: /
     schedule:
       interval: monthly
-    ignore:
-      # Pinned to an exact version in pyproject.toml; bump it by hand.
-      - dependency-name: rdkit
     groups:
       uv:
         patterns:

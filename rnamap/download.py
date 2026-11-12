@@ -62,10 +62,10 @@ def download(tasks: list[str], out: Path, keep_zip: bool = False) -> None:
             print(f"{task}: already in {out / task}, skipped")
             continue
         z = out / name
-        if not (z.exists() and md5(z) == info["md5"]):
+        if not (z.exists() and md5(z) == info["md5"]):  # a kept zip that still checks out is not hashed twice
             fetch(info["url"], z, info["size"])
-        if md5(z) != info["md5"]:
-            raise RuntimeError(f"{z}: MD5 mismatch with Zenodo; delete it and retry")
+            if md5(z) != info["md5"]:
+                raise RuntimeError(f"{z}: MD5 mismatch with Zenodo; delete it and retry")
         with zipfile.ZipFile(z) as zf:
             for m in zf.infolist():  # members are <task>/<file>; refuse anything else
                 p = Path(m.filename)

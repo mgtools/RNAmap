@@ -19,6 +19,10 @@ build/
 dist/
 *.egg-info/
 
+# Outputs of the README's commands: `rnamap download --out data`, `--out work/...`
+/data/
+/work/
+
 # Tool caches
 .ruff_cache/
 .pytest_cache/

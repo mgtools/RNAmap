@@ -56,7 +56,10 @@ def contrafold(seq: str, binary: str, params: str | None = None) -> np.ndarray:
         cmd = [binary, "predict", f"{t}/x.fa", "--posteriors", "0.001", f"{t}/p"] + (
             ["--params", params] if params else []
         )
-        subprocess.run(cmd, check=True, capture_output=True)
+        run = subprocess.run(cmd, capture_output=True, text=True)
+        if run.returncode:  # the captured stderr is the only place the program says why
+            why = run.stderr.strip()[-500:]
+            raise RuntimeError(f"{binary} failed (exit {run.returncode}) on a {L}-nt sequence: {why}")
         for line in Path(t, "p").read_text().splitlines():
             f = line.split()
             for x in f[2:]:

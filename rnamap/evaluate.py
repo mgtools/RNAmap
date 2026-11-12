@@ -9,8 +9,6 @@ Task 3  signed Spearman per assay, averaged within each RNA class and then over 
 Task 4  Pearson R on `test` (342 variants), with a checkpoint
 """
 
-import math
-
 import numpy as np
 import pandas as pd
 from scipy.stats import pearsonr, spearmanr
@@ -50,8 +48,8 @@ def secondary_structure(root, checkpoint="secondary_structure", device=None) -> 
     return pd.DataFrame(rows)
 
 
-def leaderboard(labels: pd.DataFrame, score: np.ndarray) -> pd.DataFrame:
-    """Signed Spearman per assay, then the mean per RNA class and their macro mean (last row)."""
+def leaderboard(labels: pd.DataFrame, score: np.ndarray) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(Signed Spearman per assay; its mean per RNA class and their macro mean, the last row)."""
     per = []
     for a, ix in labels.groupby("assay").indices.items():
         rho = spearmanr(labels.label.to_numpy(float)[ix], score[ix]).statistic
@@ -110,7 +108,3 @@ def retron(root, checkpoint, device=None) -> dict:
     table = predict.retron(s, checkpoint, device)
     r = pearsonr(table.score.to_numpy(), s.rows.label.to_numpy(float)).statistic
     return {"n": len(s), "pearson_r": float(r)}
-
-
-def lam_value(text: str) -> float:
-    return math.inf if text in ("inf", "infinity") else float(text)
